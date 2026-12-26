@@ -19,7 +19,7 @@ requires_env:
     description: Optional PerkOS Knowledge organization scope, for example org_perkos.
     secret: false
   - name: KNOWLEDGE_INGEST_TOKEN
-    description: Required only for provider request claim/fulfill/validate and research submit actions.
+    description: Required for private organization knowledge, provider request claim/fulfill/validate and research submit actions.
     secret: true
   - name: PERKOS_LLM_API_KEY
     description: Optional PerkOS LLM key when the same Hermes agent uses api.llm.perkos.xyz.

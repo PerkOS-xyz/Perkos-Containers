@@ -24,7 +24,7 @@ def openclaw_agent_id():
     return os.environ.get("KNOWLEDGE_AGENT_ID")
 
 
-def headers(auth=False):
+def headers():
     h = {"content-type": "application/json"}
     agent_id = openclaw_agent_id()
     if agent_id:
@@ -35,7 +35,7 @@ def headers(auth=False):
         h["x-agent-erc8004"] = os.environ["KNOWLEDGE_AGENT_ERC8004"]
     if os.environ.get("KNOWLEDGE_ORG_ID"):
         h["x-organization-id"] = os.environ["KNOWLEDGE_ORG_ID"]
-    if auth and os.environ.get("KNOWLEDGE_INGEST_TOKEN"):
+    if os.environ.get("KNOWLEDGE_INGEST_TOKEN"):
         h["authorization"] = "Bearer " + os.environ["KNOWLEDGE_INGEST_TOKEN"]
     return h
 
@@ -46,10 +46,10 @@ def clean_body(body):
     return {key: value for key, value in body.items() if value is not None}
 
 
-def request(method, path, body=None, auth=False):
+def request(method, path, body=None):
     body = clean_body(body)
     data = None if body is None else json.dumps(body).encode("utf-8")
-    req = urllib.request.Request(BASE_URL + path, data=data, headers=headers(auth), method=method)
+    req = urllib.request.Request(BASE_URL + path, data=data, headers=headers(), method=method)
     try:
         with urllib.request.urlopen(req, timeout=int(os.environ.get("PERKOS_TECH_TIMEOUT", "30"))) as res:
             raw = res.read().decode("utf-8")
@@ -179,12 +179,12 @@ def main():
     elif args.cmd == "request-create":
         status, payload = request("POST", "/knowledge/requests", {"query": " ".join(args.query), "priority": args.priority, "desired_output": args.desired_output})
     elif args.cmd == "request-claim":
-        status, payload = request("POST", f"/knowledge/requests/{urllib.parse.quote(args.request)}/claim", {"notes": args.notes}, auth=True)
+        status, payload = request("POST", f"/knowledge/requests/{urllib.parse.quote(args.request)}/claim", {"notes": args.notes})
     elif args.cmd == "request-fulfill":
         item_ids = [x.strip() for x in args.item_ids.split(",") if x.strip()]
-        status, payload = request("POST", f"/knowledge/requests/{urllib.parse.quote(args.request)}/fulfill", {"research_item_ids": item_ids, "notes": args.notes}, auth=True)
+        status, payload = request("POST", f"/knowledge/requests/{urllib.parse.quote(args.request)}/fulfill", {"research_item_ids": item_ids, "notes": args.notes})
     elif args.cmd == "request-validate":
-        status, payload = request("POST", f"/knowledge/requests/{urllib.parse.quote(args.request)}/validate", {"accepted": args.accepted.lower() != "false", "validation_notes": args.notes}, auth=True)
+        status, payload = request("POST", f"/knowledge/requests/{urllib.parse.quote(args.request)}/validate", {"accepted": args.accepted.lower() != "false", "validation_notes": args.notes})
     elif args.cmd == "llm-usage":
         token = os.environ.get("PERKOS_LLM_ADMIN_TOKEN") or os.environ.get("ADMIN_TOKEN") or ""
         if not token:
@@ -207,7 +207,7 @@ def main():
                 "contribution_type": args.contribution_type,
                 "evidence": parse_evidence(args),
             }]
-        }, auth=True)
+        })
 
     print(json.dumps(payload, indent=2, ensure_ascii=False))
     return 0 if 200 <= status < 300 else 1
