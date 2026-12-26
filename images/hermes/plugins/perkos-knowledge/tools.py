@@ -7,7 +7,7 @@ import urllib.request
 BASE_URL = os.environ.get("KNOWLEDGE_BASE_URL", "https://knowledge.perkos.xyz").rstrip("/")
 
 
-def _headers(org_id=None, auth=False):
+def _headers(org_id=None):
     headers = {"content-type": "application/json"}
     if org_id or os.environ.get("KNOWLEDGE_ORG_ID"):
         headers["x-organization-id"] = org_id or os.environ["KNOWLEDGE_ORG_ID"]
@@ -17,14 +17,14 @@ def _headers(org_id=None, auth=False):
         headers["x-agent-erc8004"] = os.environ["KNOWLEDGE_AGENT_ERC8004"]
     if os.environ.get("KNOWLEDGE_SEND_AGENT_ID") == "1" and os.environ.get("KNOWLEDGE_AGENT_ID"):
         headers["x-agent-id"] = os.environ["KNOWLEDGE_AGENT_ID"]
-    if auth and os.environ.get("KNOWLEDGE_INGEST_TOKEN"):
+    if os.environ.get("KNOWLEDGE_INGEST_TOKEN"):
         headers["authorization"] = "Bearer " + os.environ["KNOWLEDGE_INGEST_TOKEN"]
     return headers
 
 
-def _request(method, path, body=None, org_id=None, auth=False):
+def _request(method, path, body=None, org_id=None):
     data = None if body is None else json.dumps(body).encode("utf-8")
-    req = urllib.request.Request(BASE_URL + path, data=data, headers=_headers(org_id, auth), method=method)
+    req = urllib.request.Request(BASE_URL + path, data=data, headers=_headers(org_id), method=method)
     try:
         with urllib.request.urlopen(req, timeout=int(os.environ.get("PERKOS_TECH_TIMEOUT", "30"))) as res:
             raw = res.read().decode("utf-8")
@@ -95,7 +95,7 @@ def perkos_knowledge_request_claim(args, **kwargs):
         return json.dumps({"ok": False, "error": "request_id_required"})
     return _request("POST", f"/knowledge/requests/{urllib.parse.quote(request_id)}/claim", {
         "notes": args.get("notes"),
-    }, auth=True)
+    })
 
 
 def perkos_knowledge_request_fulfill(args, **kwargs):
@@ -106,7 +106,7 @@ def perkos_knowledge_request_fulfill(args, **kwargs):
     return _request("POST", f"/knowledge/requests/{urllib.parse.quote(request_id)}/fulfill", {
         "research_item_ids": args.get("researchItemIds", []),
         "notes": args.get("notes"),
-    }, auth=True)
+    })
 
 
 def perkos_knowledge_request_validate(args, **kwargs):
@@ -117,7 +117,7 @@ def perkos_knowledge_request_validate(args, **kwargs):
     return _request("POST", f"/knowledge/requests/{urllib.parse.quote(request_id)}/validate", {
         "accepted": args.get("accepted", True),
         "validation_notes": args.get("validationNotes") or args.get("notes"),
-    }, auth=True)
+    })
 
 
 def perkos_knowledge_submit_research(args, **kwargs):
@@ -132,4 +132,4 @@ def perkos_knowledge_submit_research(args, **kwargs):
         "contribution_type": args.get("contributionType"),
         "items": items,
     }
-    return _request("POST", "/api/ingest/research", body, org_id=args.get("organizationId"), auth=True)
+    return _request("POST", "/api/ingest/research", body, org_id=args.get("organizationId"))

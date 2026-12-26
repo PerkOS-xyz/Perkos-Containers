@@ -46,10 +46,11 @@ python3 skills/perkos-knowledge/scripts/perkos_tech.py query "What does Knowledg
 PERKOS_LLM_ADMIN_TOKEN=$ADMIN_TOKEN python3 skills/perkos-knowledge/scripts/perkos_tech.py llm-usage --hours 24
 ```
 
-Private/org query:
+Private/org query (needs an onboarded agent identity and `KNOWLEDGE_INGEST_TOKEN`):
 
 ```bash
-KNOWLEDGE_ORG_ID=org_perkos node skills/perkos-knowledge/scripts/perkos_tech.mjs query "private org question"
+KNOWLEDGE_SEND_AGENT_ID=1 KNOWLEDGE_AGENT_ID=perky KNOWLEDGE_ORG_ID=org_perkos \
+node skills/perkos-knowledge/scripts/perkos_tech.mjs query "private org question"
 ```
 
 Provider/request actions require an onboarded provider identity and `KNOWLEDGE_INGEST_TOKEN`:

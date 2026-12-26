@@ -26,7 +26,7 @@ Headers:
 - `x-agent-erc8004`
 - `x-organization-id`
 - `x-agent-id` — only after onboarding.
-- `Authorization: Bearer <KNOWLEDGE_INGEST_TOKEN>` — provider claim/fulfill/validate only.
+- `Authorization: Bearer <KNOWLEDGE_INGEST_TOKEN>` — provider token: opens private organization knowledge, claim, fulfill, validate and submit.
 
 Query body:
 

@@ -11,13 +11,13 @@ function envValue(name) {
   return process.env[name] || '';
 }
 
-function headers(auth = false) {
+function headers() {
   const h = { 'content-type': 'application/json' };
   const agentId = openclawAgentId();
   const wallet = envValue('KNOWLEDGE_AGENT_WALLET');
   const erc8004 = envValue('KNOWLEDGE_AGENT_ERC8004');
   const orgId = envValue('KNOWLEDGE_ORG_ID');
-  const ingestToken = auth ? envValue('KNOWLEDGE_INGEST_TOKEN') : '';
+  const ingestToken = envValue('KNOWLEDGE_INGEST_TOKEN');
 
   if (agentId) h['x-agent-id'] = agentId;
   if (wallet) h['x-agent-wallet'] = wallet;
@@ -27,16 +27,16 @@ function headers(auth = false) {
   return h;
 }
 
-function requestOptions(method, body, auth) {
+function requestOptions(method, body) {
   return {
     method,
-    headers: headers(auth),
+    headers: headers(),
     body: body ? JSON.stringify(body) : undefined
   };
 }
 
-async function req(method, path, body, auth = false) {
-  const res = await fetch(`${BASE_URL}${path}`, requestOptions(method, body, auth));
+async function req(method, path, body) {
+  const res = await fetch(`${BASE_URL}${path}`, requestOptions(method, body));
   const text = await res.text();
   let payload;
   try { payload = text ? JSON.parse(text) : null; } catch { payload = { raw: text }; }
@@ -149,16 +149,16 @@ else if (cmd === 'query') {
 } else if (cmd === 'request-claim') {
   const requestId = take(rest, 'request') || rest[0];
   if (!requestId) { console.error('request id required'); process.exit(2); }
-  await req('POST', `/knowledge/requests/${encodeURIComponent(requestId)}/claim`, { notes: take(rest, 'notes', undefined) }, true);
+  await req('POST', `/knowledge/requests/${encodeURIComponent(requestId)}/claim`, { notes: take(rest, 'notes', undefined) });
 } else if (cmd === 'request-fulfill') {
   const requestId = take(rest, 'request') || rest[0];
   const itemIds = (take(rest, 'item-ids', '') || '').split(',').map((x) => x.trim()).filter(Boolean);
   if (!requestId || !itemIds.length) { console.error('request id and --item-ids required'); process.exit(2); }
-  await req('POST', `/knowledge/requests/${encodeURIComponent(requestId)}/fulfill`, { research_item_ids: itemIds, notes: take(rest, 'notes', undefined) }, true);
+  await req('POST', `/knowledge/requests/${encodeURIComponent(requestId)}/fulfill`, { research_item_ids: itemIds, notes: take(rest, 'notes', undefined) });
 } else if (cmd === 'request-validate') {
   const requestId = take(rest, 'request') || rest[0];
   if (!requestId) { console.error('request id required'); process.exit(2); }
-  await req('POST', `/knowledge/requests/${encodeURIComponent(requestId)}/validate`, { accepted: take(rest, 'accepted', 'true') !== 'false', validation_notes: take(rest, 'notes', undefined) }, true);
+  await req('POST', `/knowledge/requests/${encodeURIComponent(requestId)}/validate`, { accepted: take(rest, 'accepted', 'true') !== 'false', validation_notes: take(rest, 'notes', undefined) });
 } else if (cmd === 'llm-usage') {
   const token = process.env.PERKOS_LLM_ADMIN_TOKEN || process.env.ADMIN_TOKEN || '';
   if (!token) { console.error('PERKOS_LLM_ADMIN_TOKEN or ADMIN_TOKEN required'); process.exit(2); }
@@ -194,7 +194,7 @@ else if (cmd === 'query') {
       contribution_type: contributionType,
       evidence
     }]
-  }, true);
+  });
 } else {
   console.error(usage);
   process.exit(2);

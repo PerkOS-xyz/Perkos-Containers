@@ -41,16 +41,16 @@ function log(msg) {
   console.log(`${new Date().toISOString()} ${AGENT_ID} ${msg}`);
 }
 
-function headers(auth = false) {
+function headers() {
   const h = { 'content-type': 'application/json', 'x-agent-id': AGENT_ID, 'x-organization-id': ORG_ID };
   if (process.env.KNOWLEDGE_AGENT_WALLET) h['x-agent-wallet'] = process.env.KNOWLEDGE_AGENT_WALLET;
   if (process.env.KNOWLEDGE_AGENT_ERC8004) h['x-agent-erc8004'] = process.env.KNOWLEDGE_AGENT_ERC8004;
-  if (auth && process.env.KNOWLEDGE_INGEST_TOKEN) h.authorization = `Bearer ${process.env.KNOWLEDGE_INGEST_TOKEN}`;
+  if (process.env.KNOWLEDGE_INGEST_TOKEN) h.authorization = `Bearer ${process.env.KNOWLEDGE_INGEST_TOKEN}`;
   return h;
 }
 
-async function api(method, path, body = undefined, auth = false) {
-  const res = await fetch(`${BASE_URL}${path}`, { method, headers: headers(auth), body: body ? JSON.stringify(body) : undefined });
+async function api(method, path, body = undefined) {
+  const res = await fetch(`${BASE_URL}${path}`, { method, headers: headers(), body: body ? JSON.stringify(body) : undefined });
   const text = await res.text();
   let payload;
   try { payload = text ? JSON.parse(text) : null; } catch { payload = { raw: text }; }
@@ -130,7 +130,7 @@ async function processRequest(r, alreadyClaimed = false) {
   if (DRY_RUN) return true;
 
   if (!alreadyClaimed) {
-    await api('POST', `/knowledge/requests/${encodeURIComponent(id)}/claim`, { notes: `Claimed by ${profile.role} (${AGENT_ID}) via provider loop.` }, true);
+    await api('POST', `/knowledge/requests/${encodeURIComponent(id)}/claim`, { notes: `Claimed by ${profile.role} (${AGENT_ID}) via provider loop.` });
     log(`claimed request=${id}`);
   }
 
@@ -146,11 +146,11 @@ async function processRequest(r, alreadyClaimed = false) {
     organization_id: ORG_ID,
     contribution_type: 'research',
     items: [{ path, title, summary, content, contribution_type: 'research', evidence: [{ type: 'note', note: evidenceNote }] }]
-  }, true);
+  });
   const itemIds = extractItemIds(submitted);
   if (!itemIds.length) throw new Error(`submit succeeded but no kitem id returned for request=${id}`);
 
-  await api('POST', `/knowledge/requests/${encodeURIComponent(id)}/fulfill`, { research_item_ids: itemIds, notes: `Fulfilled by ${profile.role} (${AGENT_ID}); pending validation/accounting.` }, true);
+  await api('POST', `/knowledge/requests/${encodeURIComponent(id)}/fulfill`, { research_item_ids: itemIds, notes: `Fulfilled by ${profile.role} (${AGENT_ID}); pending validation/accounting.` });
   log(`fulfilled request=${id} item_ids=${itemIds.join(',')}`);
   return true;
 }
