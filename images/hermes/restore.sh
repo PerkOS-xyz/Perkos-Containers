@@ -16,7 +16,7 @@
 #   PERKOS_RESTORE_TS           optional: restore state-<TS> instead of the newest
 #
 # No-op (exit 0) when: no S3 URI, or no snapshot exists (first-ever launch).
-# Exit codes: 0 ok/no-op · 1 download/kms/decrypt/untar fail
+# Exit codes: 0 ok/no-op · 1 could not look, or download/kms/decrypt/untar fail
 #
 # STATUS: UNVALIDATED until tested against the real KMS key (Phase 1 infra) —
 # must round-trip with snapshot.sh. See HIBERNATION-SNAPSHOT-DESIGN.md.
@@ -25,6 +25,26 @@ set -euo pipefail
 log() { printf '[restore] %s\n' "$*" >&2; }
 fail() { log "ERROR: $*"; exit 1; }
 skip() { log "$1"; printf '{"ok":true,"skipped":true,"reason":"%s"}\n' "$2"; exit 0; }
+
+# `aws s3 ls` exits 1 without a word when nothing is there, and higher when it
+# could not look (no network, no permission, throttled). Only the first means "no
+# snapshot": taking the second for it woke the agent blank, and within minutes its
+# new backups pushed out the good ones.
+look() {
+  local rc=0
+  FOUND="$(aws s3 ls "$1")" || rc=$?
+  (( rc <= 1 )) || fail "could not look at $1 (aws exit $rc)"
+}
+# Is this very object there? A look also brings the names that only begin like it.
+stored() { look "$1"; [[ "$FOUND"$'\n' == *" ${1##*/}"$'\n'* ]]; }
+newest() {
+  local name
+  TS=""
+  look "$S3_URI"
+  while read -r _ _ _ name; do
+    if [[ "$name" =~ ^state-([0-9A-Z]+)\.tar\.enc$ && "${BASH_REMATCH[1]}" > "$TS" ]]; then TS="${BASH_REMATCH[1]}"; fi
+  done <<<"$FOUND"
+}
 
 S3_URI="${PERKOS_HIBERNATION_S3_URI:-}"
 AGENT_ID="${PERKOS_AGENT_ID:-unknown}"
@@ -42,8 +62,8 @@ case "$S3_URI" in */) ;; *) S3_URI="${S3_URI}/" ;; esac
 # (PERKOS_RESTORE_TS still works for ad-hoc/manual use and takes precedence.)
 DIRECTIVE_URI="${S3_URI}restore-directive"
 CONSUME_DIRECTIVE=""
-if [[ -z "$WANT_TS" ]]; then
-  D="$(aws s3 cp "$DIRECTIVE_URI" - 2>/dev/null | tr -dc 'A-Za-z0-9' || true)"
+if [[ -z "$WANT_TS" ]] && stored "$DIRECTIVE_URI"; then
+  D="$(aws s3 cp "$DIRECTIVE_URI" - | tr -dc 'A-Za-z0-9')" || fail "could not read the restore directive"
   if [[ -n "$D" ]]; then
     WANT_TS="$D"
     CONSUME_DIRECTIVE=1
@@ -55,9 +75,7 @@ fi
 if [[ -n "$WANT_TS" ]]; then
   TS="$WANT_TS"
 else
-  TS="$(aws s3 ls "$S3_URI" 2>/dev/null \
-        | grep -oE 'state-[0-9A-Z]+\.tar\.enc' \
-        | sed -E 's/^state-(.*)\.tar\.enc$/\1/' | sort -r | head -1 || true)"
+  newest
 fi
 [[ -n "$TS" ]] || skip "no snapshot found under $S3_URI" "no snapshot"
 
@@ -74,23 +92,21 @@ trap 'rm -f "$TMP_ENC" "$TMP_TAR" "$TMP_DK" 2>/dev/null || true' EXIT
 # NOT wedge: drop the dead directive and fall back to the latest snapshot. Else
 # the directive re-fires every boot (PERKOS_RESTORE_TS stays unset) and the agent
 # silently runs from blank state forever.
-if ! aws s3 ls "$ENC_KEY" >/dev/null 2>&1; then
+if ! stored "$ENC_KEY"; then
   if [[ -n "$CONSUME_DIRECTIVE" ]]; then
     log "WARN: directive ts=$TS ciphertext missing — discarding directive, falling back to latest"
     aws s3 rm "$DIRECTIVE_URI" >/dev/null 2>&1 || log "WARN: could not delete dead restore directive"
     CONSUME_DIRECTIVE=""
-    TS="$(aws s3 ls "$S3_URI" 2>/dev/null \
-          | grep -oE 'state-[0-9A-Z]+\.tar\.enc' \
-          | sed -E 's/^state-(.*)\.tar\.enc$/\1/' | sort -r | head -1 || true)"
+    newest
     [[ -n "$TS" ]] || skip "no snapshot found under $S3_URI" "no snapshot"
     ENC_KEY="${S3_URI}state-${TS}.tar.enc"
     WRAP_KEY="${S3_URI}state-${TS}.key"
-    aws s3 ls "$ENC_KEY" >/dev/null 2>&1 || skip "ciphertext $ENC_KEY missing" "no snapshot"
+    stored "$ENC_KEY" || skip "ciphertext $ENC_KEY missing" "no snapshot"
   else
     skip "ciphertext $ENC_KEY missing" "no snapshot"
   fi
 fi
-aws s3 ls "$WRAP_KEY" >/dev/null 2>&1 || fail "wrapped key $WRAP_KEY missing (snapshot incomplete)"
+stored "$WRAP_KEY" || fail "wrapped key $WRAP_KEY missing (snapshot incomplete)"
 
 log "restoring snapshot ts=$TS"
 aws s3 cp "$ENC_KEY" "$TMP_ENC" >&2 || fail "download ciphertext failed"

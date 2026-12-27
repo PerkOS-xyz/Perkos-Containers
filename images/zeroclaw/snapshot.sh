@@ -138,6 +138,15 @@ PLAINKEY=""   # drop the plaintext key from the environment immediately
 SIZE="$(stat -c '%s' "$ENC" 2>/dev/null || stat -f '%z' "$ENC")"
 BASE="${S3_URI}state-${TS}"
 
+# This agent started blank because its state could not be read (see the entrypoint).
+# Its own backups must never push out the ones from before, not even after its next
+# start, so the mark lives in S3. No mark, no backup.
+KEEP_URI="${S3_URI}keep-until"
+if [[ -n "${PERKOS_KEEP_BACKUPS_UNTIL:-}" ]]; then
+  printf '%s' "$PERKOS_KEEP_BACKUPS_UNTIL" | aws s3 cp - "$KEEP_URI" >&2 \
+    || fail "could not mark the older backups to keep"
+fi
+
 log "uploading ciphertext (${SIZE} bytes) + wrapped key + manifest under ${BASE}"
 printf '%s' "$WRAPPED" | aws s3 cp - "${BASE}.key" >&2 || fail "upload wrapped key failed"
 aws s3 cp "$ENC" "${BASE}.tar.enc" >&2 || fail "upload ciphertext failed"
@@ -145,15 +154,21 @@ printf '{"schemaVersion":1,"runtime":"%s","agentId":"%s","ts":"%s","alg":"AES-25
   "$RUNTIME" "$AGENT_ID" "$TS" "$SIZE" \
   | aws s3 cp - "${BASE}.manifest.json" >&2 || log "manifest upload failed (non-fatal)"
 
-# Retention: keep the newest N timestamped sets, delete the rest.
+# Retention: keep the newest N timestamped sets, delete the rest, but never the ones
+# up to the mark above. If the mark cannot be read, delete nothing this time.
 log "pruning to last ${RETAIN}"
+STORED="$(aws s3 ls "$S3_URI" 2>/dev/null)" || STORED=""
+KEEP=""
+if grep -qE '^[^ ]+ +[^ ]+ +[0-9]+ keep-until$' <<<"$STORED"; then
+  KEEP="$(aws s3 cp "$KEEP_URI" - 2>/dev/null | tr -dc '0-9A-Z')" || KEEP=""
+  [[ -n "$KEEP" ]] || STORED=""
+fi
 mapfile -t STAMPS < <(
-  aws s3 ls "$S3_URI" 2>/dev/null \
-    | grep -oE 'state-[0-9A-Z]+\.tar\.enc' \
-    | sed -E 's/^state-(.*)\.tar\.enc$/\1/' | sort -r
+  sed -nE 's/^[^ ]+ +[^ ]+ +[0-9]+ state-([0-9A-Z]+)\.tar\.enc$/\1/p' <<<"$STORED" | sort -r
 )
 if (( ${#STAMPS[@]} > RETAIN )); then
   for old in "${STAMPS[@]:$RETAIN}"; do
+    [[ "$old" > "$KEEP" ]] || continue
     aws s3 rm "${S3_URI}state-${old}.tar.enc"       >/dev/null 2>&1 || true
     aws s3 rm "${S3_URI}state-${old}.key"           >/dev/null 2>&1 || true
     aws s3 rm "${S3_URI}state-${old}.manifest.json" >/dev/null 2>&1 || true

@@ -12,6 +12,12 @@
   packs in a row the backup fails. Real tar errors (exit 2) still fail.
 - A periodic backup that fails now writes one line with its reason to the
   container log. Until now the result was thrown away.
+- Waking up no longer takes a failed look at S3 for "no backup yet". The agent
+  started blank, and its next five backups replaced the good ones. Now
+  `perkos-restore.sh` fails when it cannot look, and the entrypoints try it three
+  times. An agent that still has to start blank leaves a mark next to its backups
+  (`keep-until`), and no backup from before that moment is deleted any more, so
+  each of them can still be restored.
 
 ## 2026-10-11 — OpenClaw web search through the PerkOS gateway
 

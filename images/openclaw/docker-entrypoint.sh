@@ -305,8 +305,16 @@ fi
 # identical to a fresh render) but BEFORE the open-source skill fetch below, so
 # freshly-fetched skill content wins over any stale snapshot copy. ─────────────
 echo "perkos-entrypoint: checking for hibernation snapshot..."
-/usr/local/bin/perkos-restore.sh || \
-  echo "perkos-entrypoint: restore failed (continuing with fresh state)"
+# Three tries ride out a hiccup. If the state still cannot be read the agent starts
+# blank, and the backups from before this start are kept for good (snapshot.sh).
+for TRY in 1 2 3; do
+  /usr/local/bin/perkos-restore.sh && break
+  echo "perkos-entrypoint: restore failed (try $TRY of 3)"
+  [ "$TRY" = 3 ] || { sleep $((TRY * 5)); continue; }
+  echo "perkos-entrypoint: continuing without the backup, the older ones are kept"
+  PERKOS_KEEP_BACKUPS_UNTIL="$(date -u +%Y%m%dT%H%M%SZ)"
+  export PERKOS_KEEP_BACKUPS_UNTIL
+done
 
 # Managed channel behavior. Install AFTER snapshot restore and co-resident
 # rendering so stale snapshots cannot remove it and every agent workspace gets
