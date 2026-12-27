@@ -6,6 +6,7 @@
 #   2. Missing source dir → snapshot skips
 #   3. A folder that changes while it is packed, in every runtime (stand-ins
 #      for tar and aws)
+#   4. A failed periodic backup leaves its reason in the container log
 #
 # The AWS-touching paths (upload + download + untar) are covered by the smoke
 # test against a localstack or real account separately.
@@ -84,11 +85,12 @@ test_snapshot_exit_codes() {
 # Stand-ins for the tests below. `tar` packs for real and then does what the next
 # word in TAR_CHANGED says: a name = tar says it changed, <name = tar says it got
 # shorter, +name = it was written and tar says nothing, 0name = it appeared empty,
-# - = nothing, ! = a real error. `aws` hands out a key and notes every upload; `sleep` does not wait.
+# - = nothing, ! = a real error. `aws` hands out a key and notes every upload; `sleep` works once and then stops the
+# entrypoint's loop.
 make_stand_ins() {
   local dir="$1" real_tar
   real_tar="$(command -v tar)"
-  mkdir -p "$dir/bin" "$dir/home"
+  mkdir -p "$dir/bin" "$dir/once" "$dir/home"
   echo hello > "$dir/home/note.txt"
   : > "$dir/packs"
   : > "$dir/uploads"
@@ -116,7 +118,8 @@ case "\$1 \$2" in
 esac
 SH
   printf '#!/bin/sh\nexit 0\n' > "$dir/bin/sleep"
-  chmod +x "$dir"/bin/*
+  printf '#!/bin/sh\n[ ! -e "%s/slept" ] && touch "%s/slept"\n' "$dir" "$dir" > "$dir/once/sleep"
+  chmod +x "$dir"/bin/* "$dir"/once/*
 }
 
 # $1 runtime, $2 what changes in each pack. Leaves the outcome in RC, PACKS and
@@ -170,6 +173,26 @@ test_snapshot_while_the_agent_works() {
   done
 }
 
+test_failed_backup_is_logged() {
+  local rt dir loop out
+  for rt in hermes openclaw zeroclaw; do
+    echo "$rt/docker-entrypoint.sh says why a periodic backup failed"
+    dir="$(mktemp -d)"
+    make_stand_ins "$dir"
+    printf '%s\n' '#!/bin/sh' 'echo "{}"' "printf '%s\n' '[snapshot] ERROR: could not read ./a\\nb' >&2" 'exit 2' > "$dir/snapshot"
+    chmod +x "$dir/snapshot"
+    loop="$(sed -n '/while sleep "${PERKOS_SNAPSHOT_INTERVAL_SEC/,/^    done/p' "$REPO_ROOT/images/$rt/docker-entrypoint.sh" \
+      | sed "s#/usr/local/bin/perkos-snapshot.sh#$dir/snapshot#")"
+    out="$(PATH="$dir/once:$PATH" sh -euc "$loop" 2>&1 || true)"
+    if [[ "$out" == 'perkos-entrypoint: state snapshot FAILED: [snapshot] ERROR: could not read ./a\nb ' ]]; then
+      pass "one line with the reason"
+    else
+      fail "expected one line with the reason, got: $out"
+    fi
+    rm -rf "$dir"
+  done
+}
+
 test_help_runs() {
   echo "scripts have valid bash syntax"
   if bash -n "$SNAPSHOT"; then pass "snapshot.sh syntax OK"; else fail "snapshot.sh syntax error"; fi
@@ -183,6 +206,7 @@ test_snapshot_skips_when_source_missing
 test_snapshot_skips_when_no_kms
 test_snapshot_exit_codes
 test_snapshot_while_the_agent_works
+test_failed_backup_is_logged
 
 echo
 echo "Results: $PASS passed, $FAIL failed"

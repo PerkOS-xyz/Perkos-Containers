@@ -10,6 +10,8 @@
   again only when the copy may be spoilt: a database was written meanwhile, or a
   file got shorter and tar filled it up with zeros. When tar sees that in five
   packs in a row the backup fails. Real tar errors (exit 2) still fail.
+- A periodic backup that fails now writes one line with its reason to the
+  container log. Until now the result was thrown away.
 
 ## 2026-10-11 — OpenClaw web search through the PerkOS gateway
 

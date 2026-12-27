@@ -415,7 +415,9 @@ fi
 if [ -n "${PERKOS_HIBERNATION_S3_URI:-}" ] && [ -n "${PERKOS_HIBERNATION_KMS_KEY:-}" ]; then
   (
     while sleep "${PERKOS_SNAPSHOT_INTERVAL_SEC:-300}"; do
-      /usr/local/bin/perkos-snapshot.sh >/dev/null 2>&1 || true
+      # A failed backup must show in the container log, with its reason.
+      err="$(/usr/local/bin/perkos-snapshot.sh 2>&1 >/dev/null)" || \
+        printf 'perkos-entrypoint: state snapshot FAILED: %s\n' "$(printf '%s\n' "$err" | tr '\r' '\n' | tail -n 3 | tr '\n' ' ')"
     done
   ) &
   echo "perkos-entrypoint: periodic state snapshot enabled (every ${PERKOS_SNAPSHOT_INTERVAL_SEC:-300}s)"

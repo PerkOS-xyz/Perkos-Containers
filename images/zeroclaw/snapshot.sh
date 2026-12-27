@@ -121,7 +121,7 @@ done
 log "generating KMS data key (context agent=$AGENT_ID)"
 DK="$(aws kms generate-data-key --key-id "$KMS_KEY" --key-spec AES_256 \
         --encryption-context "agent=${AGENT_ID}" \
-        --query '[Plaintext,CiphertextBlob]' --output text 2>/dev/null)" \
+        --query '[Plaintext,CiphertextBlob]' --output text)" \
   || fail "kms generate-data-key failed"
 PLAINKEY="${DK%%	*}"   # before the tab
 WRAPPED="${DK##*	}"      # after the tab
@@ -132,7 +132,7 @@ WRAPPED="${DK##*	}"      # after the tab
 # AES key via PBKDF2 with a random salt it writes into the output header.
 log "encrypting → $ENC (AES-256-CBC + PBKDF2)"
 printf '%s' "$PLAINKEY" | openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt \
-  -pass stdin -in "$TAR" -out "$ENC" 2>/dev/null || fail "encrypt failed" 3
+  -pass stdin -in "$TAR" -out "$ENC" || fail "encrypt failed" 3
 PLAINKEY=""   # drop the plaintext key from the environment immediately
 
 SIZE="$(stat -c '%s' "$ENC" 2>/dev/null || stat -f '%z' "$ENC")"
