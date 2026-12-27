@@ -84,7 +84,35 @@ else
 fi
 
 log "tarring $SRC (runtime=$RUNTIME) → $TAR"
-tar -czf "$TAR" "${EXCLUDES[@]}" -C "$SRC" . 2>&1 >&2 || fail "tar failed" 2
+# The agent keeps running while we pack. GNU tar then exits 1 and names what
+# changed; the archive is complete all the same (a real error is 2). Often it is
+# only the date of a folder: Hermes opens its board every 5 seconds, and that is
+# enough. Taking 1 as a failure left agents without any backup. Two things are worth
+# another pack: a database written while tar read it, and a file that got shorter,
+# which tar fills up with zeros. Any other file goes in as it was read.
+SPOILT='\.(db|sqlite3?)(-wal|-journal)?: |: File shrank by '
+# A write between the reading of a database and of its log also breaks that copy, and
+# tar does not notice. Size and date of both tell us; an empty log holds nothing and
+# comes and goes when a database is opened. That gets one more pack and no more,
+# because some agents never stop writing.
+databases() {
+  ( cd "$SRC" && find . \( -path ./tmp -o -path ./logs \) -prune -o -type f \
+      \( -name '*.db*' -o -name '*.sqlite*' \) ! -name '*-shm' -size +0 \
+      -exec stat -c '%n %s %y' {} + ) 2>/dev/null | sort || true
+}
+for TRY in 1 2 3 4 5; do
+  TAR_RC=0
+  BEFORE="$(databases)"
+  TAR_MSG="$(LC_ALL=C tar -czf "$TAR" "${EXCLUDES[@]}" -C "$SRC" . 2>&1)" || TAR_RC=$?
+  [[ -z "$TAR_MSG" ]] || printf '%s\n' "$TAR_MSG" >&2
+  (( TAR_RC <= 1 )) || fail "tar failed (exit $TAR_RC)" 2
+  if [[ "$TAR_MSG" =~ $SPOILT ]]; then
+    (( TRY < 5 )) || fail "something changed under tar in each of 5 packs" 2
+  elif (( TRY > 1 )) || [[ "$(databases)" == "$BEFORE" ]]; then
+    break
+  fi
+  sleep 2
+done
 
 # Envelope key: ONE call returns the plaintext key + the wrapped key (same key).
 log "generating KMS data key (context agent=$AGENT_ID)"

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-26 — Backups of an agent that is working
+
+- `perkos-snapshot.sh` (Hermes, OpenClaw and ZeroClaw) no longer gives up when
+  something in the agent's folder changes while it is being packed. GNU tar
+  reports that with exit 1, and the script took it as a failure. Hermes opens its
+  board every 5 seconds, which changes the date of its home folder, so a pack that
+  took 5 seconds or more never succeeded and the agent had no backup. Now it packs
+  again only when the copy may be spoilt: a database was written meanwhile, or a
+  file got shorter and tar filled it up with zeros. When tar sees that in five
+  packs in a row the backup fails. Real tar errors (exit 2) still fail.
+
 ## 2026-10-11 — OpenClaw web search through the PerkOS gateway
 
 - OpenClaw agents on the PerkOS gateway now select the Ollama `web_search`
