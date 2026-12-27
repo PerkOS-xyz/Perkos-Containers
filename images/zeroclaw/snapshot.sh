@@ -87,13 +87,41 @@ case "$RUNTIME" in
 esac
 
 log "tarring $SRC (runtime=$RUNTIME) → $TAR"
-tar -czf "$TAR" "${EXCLUDES[@]}" -C "$SRC" . 2>&1 >&2 || fail "tar failed" 2
+# The agent keeps running while we pack. GNU tar then exits 1 and names what
+# changed; the archive is complete all the same (a real error is 2). Often it is
+# only the date of a folder: Hermes opens its board every 5 seconds, and that is
+# enough. Taking 1 as a failure left agents without any backup. Two things are worth
+# another pack: a database written while tar read it, and a file that got shorter,
+# which tar fills up with zeros. Any other file goes in as it was read.
+SPOILT='\.(db|sqlite3?)(-wal|-journal)?: |: File shrank by '
+# A write between the reading of a database and of its log also breaks that copy, and
+# tar does not notice. Size and date of both tell us; an empty log holds nothing and
+# comes and goes when a database is opened. That gets one more pack and no more,
+# because some agents never stop writing.
+databases() {
+  ( cd "$SRC" && find . \( -path ./tmp -o -path ./logs \) -prune -o -type f \
+      \( -name '*.db*' -o -name '*.sqlite*' \) ! -name '*-shm' -size +0 \
+      -exec stat -c '%n %s %y' {} + ) 2>/dev/null | sort || true
+}
+for TRY in 1 2 3 4 5; do
+  TAR_RC=0
+  BEFORE="$(databases)"
+  TAR_MSG="$(LC_ALL=C tar -czf "$TAR" "${EXCLUDES[@]}" -C "$SRC" . 2>&1)" || TAR_RC=$?
+  [[ -z "$TAR_MSG" ]] || printf '%s\n' "$TAR_MSG" >&2
+  (( TAR_RC <= 1 )) || fail "tar failed (exit $TAR_RC)" 2
+  if [[ "$TAR_MSG" =~ $SPOILT ]]; then
+    (( TRY < 5 )) || fail "something changed under tar in each of 5 packs" 2
+  elif (( TRY > 1 )) || [[ "$(databases)" == "$BEFORE" ]]; then
+    break
+  fi
+  sleep 2
+done
 
 # Envelope key: ONE call returns the plaintext key + the wrapped key (same key).
 log "generating KMS data key (context agent=$AGENT_ID)"
 DK="$(aws kms generate-data-key --key-id "$KMS_KEY" --key-spec AES_256 \
         --encryption-context "agent=${AGENT_ID}" \
-        --query '[Plaintext,CiphertextBlob]' --output text 2>/dev/null)" \
+        --query '[Plaintext,CiphertextBlob]' --output text)" \
   || fail "kms generate-data-key failed"
 PLAINKEY="${DK%%	*}"   # before the tab
 WRAPPED="${DK##*	}"      # after the tab
@@ -104,11 +132,20 @@ WRAPPED="${DK##*	}"      # after the tab
 # AES key via PBKDF2 with a random salt it writes into the output header.
 log "encrypting → $ENC (AES-256-CBC + PBKDF2)"
 printf '%s' "$PLAINKEY" | openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt \
-  -pass stdin -in "$TAR" -out "$ENC" 2>/dev/null || fail "encrypt failed" 3
+  -pass stdin -in "$TAR" -out "$ENC" || fail "encrypt failed" 3
 PLAINKEY=""   # drop the plaintext key from the environment immediately
 
 SIZE="$(stat -c '%s' "$ENC" 2>/dev/null || stat -f '%z' "$ENC")"
 BASE="${S3_URI}state-${TS}"
+
+# This agent started blank because its state could not be read (see the entrypoint).
+# Its own backups must never push out the ones from before, not even after its next
+# start, so the mark lives in S3. No mark, no backup.
+KEEP_URI="${S3_URI}keep-until"
+if [[ -n "${PERKOS_KEEP_BACKUPS_UNTIL:-}" ]]; then
+  printf '%s' "$PERKOS_KEEP_BACKUPS_UNTIL" | aws s3 cp - "$KEEP_URI" >&2 \
+    || fail "could not mark the older backups to keep"
+fi
 
 log "uploading ciphertext (${SIZE} bytes) + wrapped key + manifest under ${BASE}"
 printf '%s' "$WRAPPED" | aws s3 cp - "${BASE}.key" >&2 || fail "upload wrapped key failed"
@@ -117,15 +154,21 @@ printf '{"schemaVersion":1,"runtime":"%s","agentId":"%s","ts":"%s","alg":"AES-25
   "$RUNTIME" "$AGENT_ID" "$TS" "$SIZE" \
   | aws s3 cp - "${BASE}.manifest.json" >&2 || log "manifest upload failed (non-fatal)"
 
-# Retention: keep the newest N timestamped sets, delete the rest.
+# Retention: keep the newest N timestamped sets, delete the rest, but never the ones
+# up to the mark above. If the mark cannot be read, delete nothing this time.
 log "pruning to last ${RETAIN}"
+STORED="$(aws s3 ls "$S3_URI" 2>/dev/null)" || STORED=""
+KEEP=""
+if grep -qE '^[^ ]+ +[^ ]+ +[0-9]+ keep-until$' <<<"$STORED"; then
+  KEEP="$(aws s3 cp "$KEEP_URI" - 2>/dev/null | tr -dc '0-9A-Z')" || KEEP=""
+  [[ -n "$KEEP" ]] || STORED=""
+fi
 mapfile -t STAMPS < <(
-  aws s3 ls "$S3_URI" 2>/dev/null \
-    | grep -oE 'state-[0-9A-Z]+\.tar\.enc' \
-    | sed -E 's/^state-(.*)\.tar\.enc$/\1/' | sort -r
+  sed -nE 's/^[^ ]+ +[^ ]+ +[0-9]+ state-([0-9A-Z]+)\.tar\.enc$/\1/p' <<<"$STORED" | sort -r
 )
 if (( ${#STAMPS[@]} > RETAIN )); then
   for old in "${STAMPS[@]:$RETAIN}"; do
+    [[ "$old" > "$KEEP" ]] || continue
     aws s3 rm "${S3_URI}state-${old}.tar.enc"       >/dev/null 2>&1 || true
     aws s3 rm "${S3_URI}state-${old}.key"           >/dev/null 2>&1 || true
     aws s3 rm "${S3_URI}state-${old}.manifest.json" >/dev/null 2>&1 || true
